@@ -85,6 +85,11 @@ final class App: NSObject, NSApplicationDelegate {
     var lastPoll = Date()
  
     let box = NSView()
+    var autoHide = true
+    var tucked = false
+    var moving = false
+    var lastTouch = Date()
+    var openFrame = NSRect.zero
     let grip = Grip(labelWithString: "◢")
     let progress = NSView()
     var bars: [NSView] = []
@@ -107,7 +112,7 @@ final class App: NSObject, NSApplicationDelegate {
         let area = screen.visibleFrame
         panel = NSPanel(contentRect: NSRect(x: area.midX - 360, y: area.minY + 40, width: 720, height: 250),
                         styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
-        panel.level = .floating
+        panel.level = .statusBar   // lets it slide over the menu bar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -161,7 +166,8 @@ final class App: NSObject, NSApplicationDelegate {
         statusItem.button?.title = "♪"
         let menu = NSMenu()
         for (title, action) in [("Show / Hide", #selector(toggleWidget)), ("Big Screen On / Off", #selector(toggleBig)),
-                                ("Bass Flash On / Off", #selector(toggleFlash))] {
+                                ("Bass Flash On / Off", #selector(toggleFlash)),
+                                ("Auto-hide On / Off", #selector(toggleAutoHide))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
             menu.addItem(item)
@@ -180,6 +186,7 @@ final class App: NSObject, NSApplicationDelegate {
  
     // Everything scales with the window size
     func arrange() {
+        if tucked || moving { return }   // keep the layout while sliding
         let w = box.bounds.width, h = box.bounds.height
         grip.frame = NSRect(x: w - 17, y: 1, width: 16, height: 17)
         let size = min(h / 9, w / 26)
@@ -216,6 +223,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
  
     func animate() {
+        checkIdle()
         for (i, bar) in bars.enumerated() {
             let wave = 0.4 + 0.6 * abs(sin(Date().timeIntervalSinceReferenceDate * 5 + Double(i) * 0.7))
             let height = 4 + CGFloat(min(level * 5, 1)) * box.bounds.height * 0.18 * CGFloat(wave)
@@ -247,6 +255,13 @@ final class App: NSObject, NSApplicationDelegate {
  
     // Full screen lyrics that also stop the display from sleeping
     @objc func toggleBig() {
+        if tucked {
+            tucked = false
+            panel.setFrame(openFrame, display: true)
+            panel.alphaValue = 1
+            panel.orderFrontRegardless()
+        }
+        lastTouch = Date()
         bigMode.toggle()
         if bigMode {
             smallFrame = panel.frame
@@ -259,7 +274,63 @@ final class App: NSObject, NSApplicationDelegate {
     }
  
     @objc func toggleWidget() {
+        if tucked { untuck(); return }
         panel.isVisible ? panel.orderOut(nil) : panel.orderFrontRegardless()
+        lastTouch = Date()
+    }
+ 
+    // MARK: - Hide behind the notch
+ 
+    // The notch area, or the top middle of the screen on Macs without one
+    var notch: NSRect {
+        let screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main!
+        let height = max(screen.safeAreaInsets.top, 24)
+        return NSRect(x: screen.frame.midX - 90, y: screen.frame.maxY - height, width: 180, height: height)
+    }
+ 
+    func checkIdle() {
+        if !autoHide || bigMode || moving { return }
+        let mouse = NSEvent.mouseLocation
+        if tucked {
+            if notch.insetBy(dx: 0, dy: -2).contains(mouse) { untuck() }
+        } else if panel.isVisible {
+            if panel.frame.contains(mouse) || NSEvent.pressedMouseButtons != 0 {
+                lastTouch = Date()
+            } else if Date().timeIntervalSince(lastTouch) > 5 {
+                tuck()
+            }
+        }
+    }
+ 
+    func slide(to frame: NSRect, alpha: CGFloat, done: @escaping () -> Void) {
+        moving = true
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.35
+            panel.animator().setFrame(frame, display: true)
+            panel.animator().alphaValue = alpha
+        }, completionHandler: {
+            self.moving = false
+            done()
+        })
+    }
+ 
+    func tuck() {
+        openFrame = panel.frame
+        tucked = true
+        slide(to: notch, alpha: 0) { self.panel.orderOut(nil) }
+    }
+ 
+    func untuck() {
+        tucked = false
+        lastTouch = Date()
+        panel.orderFrontRegardless()
+        slide(to: openFrame, alpha: 1) { self.arrange() }
+    }
+ 
+    @objc func toggleAutoHide() {
+        autoHide.toggle()
+        if tucked { untuck() }
+        lastTouch = Date()
     }
  
     // MARK: - Read Now Playing (needs: brew install media-control)
