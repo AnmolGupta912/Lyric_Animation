@@ -50,6 +50,25 @@ final class Audio: NSObject, SCStreamOutput {
 struct Track { let title, artist, album: String; let duration, position: Double }
 struct Line { let time: Double; let text: String }
  
+// Corner handle: drag it to resize the widget
+final class Grip: NSTextField {
+    private var startMouse = NSPoint.zero
+    private var startFrame = NSRect.zero
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        startMouse = NSEvent.mouseLocation
+        startFrame = window!.frame
+    }
+    override func mouseDragged(with event: NSEvent) {
+        let mouse = NSEvent.mouseLocation
+        let width = max(420, startFrame.width + mouse.x - startMouse.x)
+        let height = max(180, startFrame.height - (mouse.y - startMouse.y))
+        window!.setFrame(NSRect(x: startFrame.minX, y: startFrame.maxY - height,
+                                width: width, height: height), display: true)
+    }
+}
+ 
 final class App: NSObject, NSApplicationDelegate {
     var panel: NSPanel!
     var statusItem: NSStatusItem!
@@ -66,6 +85,7 @@ final class App: NSObject, NSApplicationDelegate {
     var lastPoll = Date()
  
     let box = NSView()
+    let grip = Grip(labelWithString: "◢")
     let progress = NSView()
     var bars: [NSView] = []
     var buttons: [NSButton] = []
@@ -114,6 +134,8 @@ final class App: NSObject, NSApplicationDelegate {
         }
         progress.wantsLayer = true
         box.addSubview(progress)
+        grip.textColor = .white
+        box.addSubview(grip)
  
         let actions: [(String, Selector)] = [("⏮", #selector(previousTrack)), ("⏯", #selector(playPause)),
             ("⏭", #selector(nextTrack)), ("−0.5s", #selector(later)), ("+0.5s", #selector(earlier)),
@@ -159,6 +181,7 @@ final class App: NSObject, NSApplicationDelegate {
     // Everything scales with the window size
     func arrange() {
         let w = box.bounds.width, h = box.bounds.height
+        grip.frame = NSRect(x: w - 17, y: 1, width: 16, height: 17)
         let size = min(h / 9, w / 26)
         info.frame = NSRect(x: 16, y: h - 28, width: w - 32, height: 18)
         info.font = .systemFont(ofSize: 12)
