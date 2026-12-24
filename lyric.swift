@@ -85,7 +85,9 @@ final class App: NSObject, NSApplicationDelegate {
     var lastPoll = Date()
  
     let box = NSView()
-    var autoHide = true
+    var autoHide = UserDefaults.standard.bool(forKey: "autoHide")   // off until you turn it on
+    var island: NSWindow!
+    var islandBars: [NSView] = []
     var tucked = false
     var moving = false
     var lastTouch = Date()
@@ -144,7 +146,7 @@ final class App: NSObject, NSApplicationDelegate {
  
         let actions: [(String, Selector)] = [("⏮", #selector(previousTrack)), ("⏯", #selector(playPause)),
             ("⏭", #selector(nextTrack)), ("−0.5s", #selector(later)), ("+0.5s", #selector(earlier)),
-            ("Color", #selector(changeColor)), ("Flash", #selector(toggleFlash)), ("Big", #selector(toggleBig))]
+            ("Hide", #selector(toggleAutoHide)), ("Color", #selector(changeColor)), ("Flash", #selector(toggleFlash)), ("Big", #selector(toggleBig))]
         for (title, action) in actions {
             let button = NSButton(title: title, target: self, action: action)
             button.bezelStyle = .inline
@@ -161,6 +163,8 @@ final class App: NSObject, NSApplicationDelegate {
         flashWindow.alphaValue = 0
         flashWindow.orderFrontRegardless()
         panel.orderFrontRegardless()
+        makeIsland()
+        labelHideButton()
  
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.title = "♪"
@@ -224,6 +228,7 @@ final class App: NSObject, NSApplicationDelegate {
  
     func animate() {
         checkIdle()
+        animateIsland()
         for (i, bar) in bars.enumerated() {
             let wave = 0.4 + 0.6 * abs(sin(Date().timeIntervalSinceReferenceDate * 5 + Double(i) * 0.7))
             let height = 4 + CGFloat(min(level * 5, 1)) * box.bounds.height * 0.18 * CGFloat(wave)
@@ -257,6 +262,7 @@ final class App: NSObject, NSApplicationDelegate {
     @objc func toggleBig() {
         if tucked {
             tucked = false
+            island.orderOut(nil)
             panel.setFrame(openFrame, display: true)
             panel.alphaValue = 1
             panel.orderFrontRegardless()
@@ -281,11 +287,56 @@ final class App: NSObject, NSApplicationDelegate {
  
     // MARK: - Hide behind the notch
  
-    // The notch area, or the top middle of the screen on Macs without one
+    // The notch area plus a wing on each side for the animation
     var notch: NSRect {
         let screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main!
         let height = max(screen.safeAreaInsets.top, 24)
-        return NSRect(x: screen.frame.midX - 90, y: screen.frame.maxY - height, width: 180, height: height)
+        var width: CGFloat = 180
+        if let l = screen.auxiliaryTopLeftArea, let r = screen.auxiliaryTopRightArea {
+            width = screen.frame.width - l.width - r.width
+        }
+        width += 96
+        return NSRect(x: screen.frame.midX - width / 2, y: screen.frame.maxY - height, width: width, height: height)
+    }
+ 
+    func makeIsland() {
+        island = NSWindow(contentRect: notch, styleMask: .borderless, backing: .buffered, defer: false)
+        island.level = .statusBar
+        island.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        island.ignoresMouseEvents = true
+        island.isOpaque = false
+        island.backgroundColor = .clear
+        let shape = NSView(frame: NSRect(origin: .zero, size: notch.size))
+        shape.wantsLayer = true
+        shape.layer?.backgroundColor = NSColor.black.cgColor
+        shape.layer?.cornerRadius = 10
+        shape.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        island.contentView = shape
+        for i in 0..<10 {   // five bars each side of the camera
+            let x = i < 5 ? 12 + CGFloat(i) * 6 : notch.width - 42 + CGFloat(i - 5) * 6
+            let bar = NSView(frame: NSRect(x: x, y: notch.height / 2 - 2, width: 3, height: 4))
+            bar.wantsLayer = true
+            bar.layer?.cornerRadius = 1.5
+            islandBars.append(bar)
+            shape.addSubview(bar)
+        }
+    }
+ 
+    func animateIsland() {
+        if !tucked { return }
+        let strength = playing ? max(0.35, CGFloat(min(level * 5, 1))) : 0
+        for (i, bar) in islandBars.enumerated() {
+            let wave = CGFloat(abs(sin(Date().timeIntervalSinceReferenceDate * 6 + Double(i) * 0.9)))
+            let height = 4 + strength * wave * (notch.height - 12)
+            bar.frame = NSRect(x: bar.frame.minX, y: (notch.height - height) / 2, width: 3, height: height)
+            bar.layer?.backgroundColor = colors[theme].cgColor
+        }
+    }
+ 
+    func labelHideButton() {
+        for button in buttons where button.action == #selector(toggleAutoHide) {
+            button.title = autoHide ? "Hide ●" : "Hide ○"
+        }
     }
  
     func checkIdle() {
@@ -317,11 +368,16 @@ final class App: NSObject, NSApplicationDelegate {
     func tuck() {
         openFrame = panel.frame
         tucked = true
-        slide(to: notch, alpha: 0) { self.panel.orderOut(nil) }
+        slide(to: notch, alpha: 0) {
+            if !self.tucked { return }
+            self.panel.orderOut(nil)
+            self.island.orderFrontRegardless()
+        }
     }
  
     func untuck() {
         tucked = false
+        island.orderOut(nil)
         lastTouch = Date()
         panel.orderFrontRegardless()
         slide(to: openFrame, alpha: 1) { self.arrange() }
@@ -329,6 +385,8 @@ final class App: NSObject, NSApplicationDelegate {
  
     @objc func toggleAutoHide() {
         autoHide.toggle()
+        UserDefaults.standard.set(autoHide, forKey: "autoHide")
+        labelHideButton()
         if tucked { untuck() }
         lastTouch = Date()
     }
